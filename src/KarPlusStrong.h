@@ -8,7 +8,8 @@ public:
 		Normal,
 		SSE3,
 		AVX2,
-		AVX512
+		AVX512,
+		NEON
 	};
 
 	KarPlusStrong() = delete;
@@ -31,6 +32,13 @@ private:
 	static void prepareNextClipSSE3(
 		const float* source0, float* source1, int size);
 	static void copyClipSSE3(
+		const float* src, float* dst,
+		float startDecay, float endDecay,
+		int size);
+
+	static void prepareNextClipNEON(
+		const float* source0, float* source1, int size);
+	static void copyClipNEON(
 		const float* src, float* dst,
 		float startDecay, float endDecay,
 		int size);

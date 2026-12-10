@@ -195,6 +195,9 @@ void parseCommand(const juce::ArgumentList& args) {
 
 	/** Default Synth Device */
 	auto device = KarPlusStrong::Device::Normal;
+	if (juce::SystemStats::hasNeon()) {
+		device = KarPlusStrong::Device::NEON;
+	}
 	if (juce::SystemStats::hasSSE3()) {
 		device = KarPlusStrong::Device::SSE3;
 	}
@@ -217,6 +220,9 @@ void parseCommand(const juce::ArgumentList& args) {
 	if (args.containsOption("--avx512")) {
 		device = KarPlusStrong::Device::AVX512;
 	}
+	if (args.containsOption("--neon")) {
+		device = KarPlusStrong::Device::NEON;
+	}
 	/** Support Synth Device */
 	if (device == KarPlusStrong::Device::AVX512 &&
 		!juce::SystemStats::hasAVX512F()) {
@@ -228,6 +234,11 @@ void parseCommand(const juce::ArgumentList& args) {
 	}
 	if (device == KarPlusStrong::Device::SSE3 &&
 		!juce::SystemStats::hasSSE3()) {
+		device = juce::SystemStats::hasNeon()
+			? KarPlusStrong::Device::NEON : KarPlusStrong::Device::Normal;
+	}
+	if (device == KarPlusStrong::Device::NEON &&
+		!juce::SystemStats::hasNeon()) {
 		device = KarPlusStrong::Device::Normal;
 	}
 
@@ -259,6 +270,9 @@ void parseCommand(const juce::ArgumentList& args) {
 		break;
 	case KarPlusStrong::Device::AVX512:
 		printf("Synth Device: AVX512\n");
+		break;
+	case KarPlusStrong::Device::NEON:
+		printf("Synth Device: NEON\n");
 		break;
 	default:
 		printf("Synth Device: Normal\n");
@@ -333,6 +347,13 @@ int main(int argc, char* argv[]) {
 		"Try to use AVX512 instruction set to accelerate synthesis.",
 		"Try to use AVX512 instruction set to accelerate synthesis.\n"
 		"If don't has AVX512, this will try to use AVX2 instruction set",
+		::parseCommand
+		});
+	app.addCommand({ "--neon",
+		"--neon",
+		"Try to use ARM NEON instructions to accelerate synthesis.",
+		"Try to use ARM NEON instructions to accelerate synthesis.\n"
+		"If NEON is unavailable, this will use the SISD instruction set",
 		::parseCommand
 		});
 

@@ -7,6 +7,9 @@
 EngineRenderer::EngineRenderer(int KPSSeed) {
 	/** KPS Device */
 	auto device = KarPlusStrong::Device::Normal;
+	if (juce::SystemStats::hasNeon()) {
+		device = KarPlusStrong::Device::NEON;
+	}
 	if (juce::SystemStats::hasSSE3()) {
 		device = KarPlusStrong::Device::SSE3;
 	}

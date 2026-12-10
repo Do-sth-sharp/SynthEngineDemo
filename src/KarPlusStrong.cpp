@@ -2,9 +2,20 @@
 
 #include <random>
 
-#if (!JUCE_MSVC) && (__SSE3__ || __AVX2__ || __AVX512F__)
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
-#endif //(!JUCE_MSVC) && (__SSE3__ || __AVX2__ || __AVX512F__)
+#define KPS_HAS_X86 1
+#else
+#define KPS_HAS_X86 0
+#endif //x86
+
+#if defined(__ARM_NEON__) || defined(__ARM_NEON) || defined(__arm64__) \
+	|| defined(__aarch64__) || defined(_M_ARM) || defined(_M_ARM64)
+#include <arm_neon.h>
+#define KPS_HAS_NEON 1
+#else
+#define KPS_HAS_NEON 0
+#endif //NEON
 
 #define KPS_SAMPLERATE_MAX 192000
 #define KPS_FREQ_MIN 8.2
@@ -48,6 +59,13 @@ KarPlusStrong::KarPlusStrong(int seed, KarPlusStrong::Device device) {
 		if (juce::SystemStats::hasSSE3()) {
 			this->prepareNextClipFunc = KarPlusStrong::prepareNextClipSSE3;
 			this->copyClipFunc = KarPlusStrong::copyClipSSE3;
+			break;
+		}
+		[[fallthrough]];
+	case KarPlusStrong::Device::NEON:
+		if (juce::SystemStats::hasNeon()) {
+			this->prepareNextClipFunc = KarPlusStrong::prepareNextClipNEON;
+			this->copyClipFunc = KarPlusStrong::copyClipNEON;
 			break;
 		}
 	}
@@ -123,7 +141,7 @@ void KarPlusStrong::copyClip(
 	}
 }
 
-#if __SSE3__ || JUCE_MSVC
+#if KPS_HAS_X86 && (__SSE3__ || JUCE_MSVC)
 void KarPlusStrong::prepareNextClipSSE3(
 	const float* source0, float* source1, int size) {
 	jassert(source0 && source1);
@@ -216,9 +234,84 @@ void KarPlusStrong::copyClipSSE3(
 	KarPlusStrong::copyClip(src, dst, startDecay, endDecay, size);
 }
 
-#endif //__SSE3__ || JUCE_MSVC
+#endif //KPS_HAS_X86 && (__SSE3__ || JUCE_MSVC)
 
-#if __AVX2__ || JUCE_MSVC
+#if KPS_HAS_NEON
+void KarPlusStrong::prepareNextClipNEON(
+	const float* source0, float* source1, int size) {
+	jassert(source0 && source1);
+
+	/** Average Coef */
+	const float32x4_t src0Coef = vdupq_n_f32(KPS_AVERAGE_R);
+	const float32x4_t src1Coef = vdupq_n_f32(1 - KPS_AVERAGE_R);
+
+	/** Caculate Start Point */
+	source1[0] = source0[0] * KPS_AVERAGE_R
+		+ source0[size - 1] * (1 - KPS_AVERAGE_R);
+
+	/** Caculate Loop */
+	for (int i = 1; (i + 4) <= size; i += 4) {
+		const float32x4_t src0Data = vld1q_f32(&source0[i]);
+		const float32x4_t src1Data = vld1q_f32(&source0[i - 1]);
+		const float32x4_t dstData = vaddq_f32(
+			vmulq_f32(src0Data, src0Coef), vmulq_f32(src1Data, src1Coef));
+		vst1q_f32(&source1[i], dstData);
+	}
+
+	/** Caculate End */
+	if (int remainder = ((size - 1) % 4)) {
+		for (int i = size - remainder; i < size; i++) {
+			source1[i] = source0[i] * KPS_AVERAGE_R
+				+ source0[i - 1] * (1 - KPS_AVERAGE_R);
+		}
+	}
+}
+
+void KarPlusStrong::copyClipNEON(
+	const float* src, float* dst,
+	float startDecay, float endDecay, int size) {
+	jassert(src && dst);
+
+	/** Decay Memory */
+	const float decayDiffer = endDecay - startDecay;
+	for (int i = 0; i + 4 <= size; i += 4) {
+		/** Get Decay */
+		float decayValues[4];
+		for (int lane = 0; lane < 4; lane++) {
+			decayValues[lane] = startDecay
+				+ static_cast<float>(i + lane) / (size - 1) * decayDiffer;
+		}
+
+		/** Add Data To Dst */
+		const float32x4_t decay = vld1q_f32(decayValues);
+		const float32x4_t srcData = vld1q_f32(&src[i]);
+		const float32x4_t dstData = vld1q_f32(&dst[i]);
+		vst1q_f32(&dst[i], vaddq_f32(dstData, vmulq_f32(srcData, decay)));
+	}
+
+	/** Caculate End */
+	if (int remainder = (size % 4)) {
+		for (int i = size - remainder; i < size; i++) {
+			const float decay = startDecay
+				+ static_cast<float>(i) / (size - 1) * decayDiffer;
+			dst[i] = dst[i] + (src[i] * decay);
+		}
+	}
+}
+#else
+void KarPlusStrong::prepareNextClipNEON(
+	const float* source0, float* source1, int size) {
+	KarPlusStrong::prepareNextClip(source0, source1, size);
+}
+
+void KarPlusStrong::copyClipNEON(
+	const float* src, float* dst,
+	float startDecay, float endDecay, int size) {
+	KarPlusStrong::copyClip(src, dst, startDecay, endDecay, size);
+}
+#endif //KPS_HAS_NEON
+
+#if KPS_HAS_X86 && (__AVX2__ || JUCE_MSVC)
 void KarPlusStrong::prepareNextClipAVX2(
 	const float* source0, float* source1, int size) {
 	jassert(source0 && source1);
@@ -306,9 +399,9 @@ void KarPlusStrong::copyClipAVX2(
 	KarPlusStrong::copyClipSSE3(src, dst, startDecay, endDecay, size);
 }
 
-#endif //__AVX2__ || JUCE_MSVC
+#endif //KPS_HAS_X86 && (__AVX2__ || JUCE_MSVC)
 
-#if __AVX512F__ || JUCE_MSVC
+#if KPS_HAS_X86 && (__AVX512F__ || JUCE_MSVC)
 void KarPlusStrong::prepareNextClipAVX512(
 	const float* source0, float* source1, int size) {
 	jassert(source0 && source1);
@@ -397,4 +490,4 @@ void KarPlusStrong::copyClipAVX512(
 	KarPlusStrong::copyClipAVX2(src, dst, startDecay, endDecay, size);
 }
 
-#endif //__AVX512F__ || JUCE_MSVC
+#endif //KPS_HAS_X86 && (__AVX512F__ || JUCE_MSVC)
